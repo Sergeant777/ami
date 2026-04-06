@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ami-Guard | Sentinel 3D Bridge</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700;800&display=swap');
+        body { background-color: #020617; color: #0ea5e9; font-family: 'JetBrains Mono', monospace; margin: 0; overflow: hidden; }
+        .hud-blur { backdrop-filter: blur(12px); background: rgba(0, 0, 0, 0.4); border: 1px solid rgba(14, 165, 233, 0.2); }
+        .state-btn { transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
+        .state-btn.active { background: rgba(14, 165, 233, 0.15); border-color: currentColor; box-shadow: 0 0 20px rgba(14, 165, 233, 0.2); }
+        
+        #three-canvas { width: 100%; height: 100vh; cursor: grab; }
+        #three-canvas:active { cursor: grabbing; }
+
+        @keyframes scanline {
+            0% { transform: translateY(-100%); }
+            100% { transform: translateY(1000%); }
+        }
+        .scanline {
+            position: fixed; top: 0; left: 0; width: 100%; height: 2px;
+            background: linear-gradient(to bottom, transparent, rgba(14, 165, 233, 0.2), transparent);
+            animation: scanline 8s linear infinite; pointer-events: none; z-index: 100;
+        }
+    </style>
+</head>
+<body>
+    <div class="scanline"></div>
+
+    <!-- Top HUD -->
+    <header class="fixed top-0 left-0 w-full p-4 flex justify-between items-center z-50 hud-blur border-b border-sky-900/50">
+        <div class="flex items-center gap-4">
+            <div class="w-12 h-12 rounded-xl border-2 border-sky-500 flex items-center justify-center animate-pulse shadow-[0_0_15px_rgba(14,165,233,0.5)]">
+                <i data-lucide="shield" class="w-7 h-7 text-sky-400"></i>
+            </div>
+            <div>
+                <h1 class="text-xl font-black italic tracking-tighter text-white uppercase">AMI-GUARD <span class="text-sky-500">SENTINEL</span></h1>
+                <div class="flex items-center gap-2 text-[10px] font-bold uppercase tracking-widest text-sky-800">
+                    <span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
+                    Local SLM (Gemma 4) Neural Bridge Active
+                </div>
+            </div>
+        </div>
+        <div class="text-right hidden md:block">
+            <p class="text-[10px] text-slate-500 uppercase">System Latency</p>
+            <p class="text-xs font-bold text-sky-400">0.002ms (Offline)</p>
+        </div>
+    </header>
+
+    <!-- Side HUD: Controls -->
+    <aside class="fixed left-6 top-28 w-72 flex flex-col gap-6 z-50">
+        <div class="hud-blur p-6 rounded-[32px] space-y-6 shadow-2xl">
+            <div class="flex items-center gap-2 border-b border-sky-900/30 pb-3">
+                <i data-lucide="brain" class="w-4 h-4"></i>
+                <h3 class="text-[10px] font-black uppercase tracking-widest text-sky-700">Neural State Link</h3>
+            </div>
+
+            <div class="space-y-3" id="state-controls">
+                <button onclick="setState('GREEN')" id="btn-GREEN" class="state-btn active w-full p-4 rounded-2xl border border-slate-800 flex items-center gap-4 text-emerald-500 hover:border-emerald-500/50">
+                    <div class="w-3 h-3 rounded-full bg-emerald-500 shadow-[0_0_10px_emerald]"></div>
+                    <div class="text-left">
+                        <p class="text-xs font-black uppercase">CALM</p>
+                        <p class="text-[9px] text-slate-500 font-bold uppercase">Baseline Regulation</p>
+                    </div>
+                </button>
+
+                <button onclick="setState('YELLOW')" id="btn-YELLOW" class="state-btn w-full p-4 rounded-2xl border border-slate-800 flex items-center gap-4 text-amber-500 hover:border-amber-500/50">
+                    <div class="w-3 h-3 rounded-full bg-amber-500"></div>
+                    <div class="text-left">
+                        <p class="text-xs font-black uppercase">WARNING</p>
+                        <p class="text-[9px] text-slate-500 font-bold uppercase">Detected Tension</p>
+                    </div>
+                </button>
+
+                <button onclick="setState('RED')" id="btn-RED" class="state-btn w-full p-4 rounded-2xl border border-slate-800 flex items-center gap-4 text-red-500 hover:border-red-500/50">
+                    <div class="w-3 h-3 rounded-full bg-red-500"></div>
+                    <div class="text-left">
+                        <p class="text-xs font-black uppercase">GUARD</p>
+                        <p class="text-[9px] text-slate-500 font-bold uppercase">Protective Mode</p>
+                    </div>
+                </button>
+            </div>
+        </div>
+
+        <div class="hud-blur p-4 rounded-2xl space-y-2">
+            <div class="flex items-center gap-2 text-sky-800">
+                <i data-lucide="terminal" class="w-3 h-3"></i>
+                <span class="text-[9px] font-black uppercase tracking-widest">Logic Stream</span>
+            </div>
+            <div id="terminal-log" class="text-[9px] space-y-1 opacity-60">
+                <p>> System initialized...</p>
+                <p>> Gemma 4 E2B loaded...</p>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Bottom HUD: Dialogue -->
+    <div class="fixed bottom-10 left-1/2 -translate-x-1/2 w-full max-w-xl px-8 z-50">
+        <div id="speech-bubble-container" class="p-6 rounded-[32px] border-4 border-black shadow-2xl transition-all duration-700 bg-sky-600 text-black">
+            <div class="flex items-center gap-4">
+                <div class="bg-black/90 p-3 rounded-2xl shadow-xl" id="voice-icon">
+                    <i data-lucide="volume-2" class="w-6 h-6 text-white"></i>
+                </div>
+                <div>
+                    <p class="text-[10px] font-black uppercase tracking-widest opacity-60">Sentinel Protective Protocol</p>
+                    <p id="dialogue-text" class="text-lg font-black italic uppercase leading-tight">Environment analyzed. Connection steady.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <canvas id="three-canvas"></canvas>
+
+    <script>
+        // --- 3D ENGINE ---
+        let scene, camera, renderer, robot, frameMat, armorMat;
+        let isDragging = false, prevX = 0;
+
+        function initThree() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x020617);
+            
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 1.5, 8);
+            camera.lookAt(0, 1.2, 0);
+
+            renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('three-canvas'), antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+
+            // Digital Ground
+            const grid = new THREE.GridHelper(40, 40, 0x0ea5e9, 0x0f172a);
+            grid.position.y = -1;
+            scene.add(grid);
+
+            // Lights
+            const ambient = new THREE.AmbientLight(0xffffff, 0.5);
+            scene.add(ambient);
+            const spot = new THREE.SpotLight(0x0ea5e9, 1);
+            spot.position.set(5, 10, 5);
+            scene.add(spot);
+
+            // Materials
+            armorMat = new THREE.MeshPhongMaterial({ color: 0x111827 });
+            frameMat = new THREE.MeshPhongMaterial({ color: 0x0ea5e9, emissive: 0x075985 });
+            
+            // Build Sentinel
+            robot = new THREE.Group();
+            
+            const head = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1, 0.7), armorMat);
+            head.position.y = 2.4;
+            robot.add(head);
+
+            const torso = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.6, 0.8), armorMat);
+            torso.position.y = 1.1;
+            robot.add(torso);
+
+            const core = new THREE.Mesh(new THREE.SphereGeometry(0.2), new THREE.MeshBasicMaterial({ color: 0x00ffff }));
+            core.position.set(0, 1.4, 0.45);
+            robot.add(core);
+
+            const addLimb = (x, y) => {
+                const limb = new THREE.Group();
+                const joint = new THREE.Mesh(new THREE.SphereGeometry(0.2), frameMat);
+                const bone = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1, 0.35), armorMat);
+                bone.position.y = -0.5;
+                limb.add(joint, bone); limb.position.set(x, y, 0);
+                robot.add(limb); return limb;
+            };
+
+            addLimb(0.8, 1.8); addLimb(-0.8, 1.8); // Arms
+            addLimb(0.4, 0.3); addLimb(-0.4, 0.3); // Legs
+
+            scene.add(robot);
+            animate();
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            if (!isDragging) robot.rotation.y += 0.003;
+            robot.position.y = Math.sin(Date.now() * 0.002) * 0.1;
+            renderer.render(scene, camera);
+        }
+
+        // --- APP LOGIC ---
+        function setState(state) {
+            // Update Buttons
+            document.querySelectorAll('.state-btn').forEach(b => b.classList.remove('active'));
+            document.getElementById('btn-' + state).classList.add('active');
+
+            const config = {
+                GREEN: { 
+                    text: "Environment analyzed. Connection steady.", 
+                    color: "bg-sky-600", scale: 0.9, z: -1, 
+                    log: "Neural Baseline Established" 
+                },
+                YELLOW: { 
+                    text: "Interference detected. Stay regulated.", 
+                    color: "bg-amber-500", scale: 1.0, z: 0, 
+                    log: "Tension Anomaly Detected" 
+                },
+                RED: { 
+                    text: "Threat mitigation mode. I am here.", 
+                    color: "bg-red-600", scale: 1.2, z: 1.5, 
+                    log: "Guardian Protocol Engaged" 
+                }
+            };
+
+            const s = config[state];
+            
+            // Update UI
+            const bubble = document.getElementById('speech-bubble-container');
+            bubble.className = `p-6 rounded-[32px] border-4 border-black shadow-2xl transition-all duration-700 ${s.color} text-black`;
+            document.getElementById('dialogue-text').innerText = s.text;
+            
+            // Update Terminal
+            const log = document.getElementById('terminal-log');
+            log.innerHTML = `<p>> ${s.log}</p>` + log.innerHTML;
+            
+            // Update 3D
+            robot.scale.set(s.scale, s.scale, s.scale);
+            robot.position.z = s.z;
+
+            // Voice
+            speak(s.text);
+        }
+
+        function speak(text) {
+            window.speechSynthesis.cancel();
+            const u = new SpeechSynthesisUtterance(text);
+            u.pitch = 0.5; u.rate = 0.9;
+            u.onstart = () => document.getElementById('voice-icon').classList.add('animate-bounce');
+            u.onend = () => document.getElementById('voice-icon').classList.remove('animate-bounce');
+            window.speechSynthesis.speak(u);
+        }
+
+        // --- INPUTS ---
+        window.addEventListener('mousedown', (e) => { isDragging = true; prevX = e.clientX; });
+        window.addEventListener('mousemove', (e) => {
+            if (!isDragging) return;
+            robot.rotation.y += (e.clientX - prevX) * 0.01;
+            prevX = e.clientX;
+        });
+        window.addEventListener('mouseup', () => isDragging = false);
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        window.onload = () => {
+            lucide.createIcons();
+            initThree();
+        };
+    </script>
+</body>
+</html>
